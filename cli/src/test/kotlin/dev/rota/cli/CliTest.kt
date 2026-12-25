@@ -25,6 +25,17 @@ class CliTest {
     }
 
     @Test
+    fun everyPersonGetsTheirOwnCalendar() {
+        val dir = Files.createTempDirectory("rota")
+        val file = dir.resolve("a.rota")
+        val names = listOf("Öz", "Üz", "\"A B\"", "A_B")
+        Files.writeString(file, "period 2026-11\nshift a daily 9-17\n" + names.joinToString("\n") { "person $it" })
+        val r = cli().test("solve ${file.arg} --no-color --ics ${dir.resolve("ics").arg}")
+        assertEquals(0, r.statusCode, r.stderr)
+        assertEquals(4, Files.list(dir.resolve("ics")).count(), r.stderr)
+    }
+
+    @Test
     fun unfilledRotaExitsWithTwo() {
         val file = Files.createTempFile("holiday", ".rota")
         cli().test("init impossible -o ${file.arg} --force")

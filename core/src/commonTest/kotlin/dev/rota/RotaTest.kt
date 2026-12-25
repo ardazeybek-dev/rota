@@ -34,6 +34,44 @@ class ParserTest {
         assertEquals(null, RotaParser.parseDays("night"))
     }
 
+    private fun errorOf(source: String): String =
+        assertFailsWith<RotaParseException> { RotaParser.parse(source) }.diagnostics.first { it.severity == Severity.ERROR }.message
+
+    @Test
+    fun badInputIsReportedAndNeverThrown() {
+        val rest = "\nshift a daily 9-17\nperson X"
+        assertEquals("unterminated quote", errorOf("period 2026-11$rest\nperson \"Ana"))
+        assertTrue("three years" in errorOf("period 2026-11-02 for 400 weeks$rest"))
+        assertTrue("whole number" in errorOf("period 2026-11-02 for 99999999999 weeks$rest"))
+        assertTrue("not a date" in errorOf("period +999999999-12-30 for 2 days$rest"))
+        assertTrue("three years" in errorOf("period 2026-11\nskip 0001-01-01..9999-12-31$rest"))
+        assertTrue("at most" in errorOf("period 2026-11\nweight fairness 2000000000$rest"))
+        assertTrue("at most" in errorOf("period 2026-11$rest history 2000000000"))
+        for (source in listOf(
+            "period 2026-11\nshift a daily 9-17 needs 2147483647\nshift b daily 9-17 needs 2147483647\nperson X",
+            "period 2026-11 .. \"",
+        )) assertTrue(RotaEngine.planJson(source).startsWith("{\"ok\":false"))
+    }
+
+    @Test
+    fun aHugeDailyLimitCostsNothing() {
+        val plan = RotaEngine.plan("period 2026-11\nmax-per-day 2147483647\nshift a daily 9-17\nshift b daily 17-23\nperson X")
+        assertTrue(plan.complete)
+    }
+
+    @Test
+    fun fileSavedByNotepadStartsWithAByteOrderMark() {
+        assertEquals("Team", RotaParser.parse("\uFEFFrota Team\nperiod 2026-11\nshift a daily 9-17\nperson X").rota.name)
+    }
+
+    @Test
+    fun shiftNamesIgnoreCaseWhereverTheyAreDeclared() {
+        val before = RotaParser.parse("period 2026-11\nshift night daily 21-7\nperson X avoid NIGHT").rota
+        val after = RotaParser.parse("period 2026-11\nperson X avoid NIGHT\nshift night daily 21-7").rota
+        assertEquals(setOf("night"), before.people[0].avoid.shifts)
+        assertEquals(before.people, after.people)
+    }
+
     @Test
     fun listsMayHaveSpacesAfterCommas() {
         val rota = RotaParser.parse("period 2026-11\nshift a mon, wed 9-17\nperson X skills a, b").rota

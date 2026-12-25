@@ -42,6 +42,23 @@ class ServerTest {
     }
 
     @Test
+    fun anUnfinishedQuoteIsTheCallersMistake() = testApplication {
+        application { rota(config) }
+        val r = client.post("/api/solve") { setBody("period 2026-11\nshift a daily 9-17\nperson \"Ana") }
+        assertEquals(HttpStatusCode.UnprocessableEntity, r.status)
+        assertTrue(r.bodyAsText().contains("unterminated quote"))
+    }
+
+    @Test
+    fun moreWorkThanTheServerAllowsIsRefusedQuickly() = testApplication {
+        application { rota(config) }
+        val people = (1..15_000).joinToString("\n") { "person p$it" }
+        val r = client.post("/api/solve") { setBody("period 2026-01-01 for 100 weeks\nshift a daily 9-17\n$people") }
+        assertEquals(HttpStatusCode.UnprocessableEntity, r.status)
+        assertTrue(r.bodyAsText().contains("limit"))
+    }
+
+    @Test
     fun exportsIcsForOnePerson() = testApplication {
         application { rota(config) }
         val r = client.post("/api/export/ics?person=Ana") { setBody(Examples.ONCALL.source) }
