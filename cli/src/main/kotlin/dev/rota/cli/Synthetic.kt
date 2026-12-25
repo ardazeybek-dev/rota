@@ -18,7 +18,7 @@ object Synthetic {
             if (r.nextInt(3) != 0) append(" skills nights")
             if (r.nextInt(5) == 0) append(" share 0.5")
             if (r.nextInt(3) == 0) {
-                val start = r.nextInt(weeks * 7 - 7)
+                val start = r.nextInt(maxOf(1, weeks * 7 - 7))
                 append(" off 2027-01-04..2027-01-04".replace("2027-01-04..2027-01-04", range(start, start + 4 + r.nextInt(7))))
             }
             if (r.nextBoolean()) append(" avoid ${days[r.nextInt(7)]}")
