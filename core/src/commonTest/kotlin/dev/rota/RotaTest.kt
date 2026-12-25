@@ -38,6 +38,13 @@ class ParserTest {
         assertFailsWith<RotaParseException> { RotaParser.parse(source) }.diagnostics.first { it.severity == Severity.ERROR }.message
 
     @Test
+    fun peopleNeedANameAndARealShare() {
+        val head = "period 2026-11\nshift a daily 9-17\n"
+        assertEquals("share must be between 0.1 and 10", errorOf(head + "person Ana share NaN"))
+        assertEquals("a person's name cannot be empty", errorOf(head + "person \"\""))
+    }
+
+    @Test
     fun badInputIsReportedAndNeverThrown() {
         val rest = "\nshift a daily 9-17\nperson X"
         assertEquals("unterminated quote", errorOf("period 2026-11$rest\nperson \"Ana"))

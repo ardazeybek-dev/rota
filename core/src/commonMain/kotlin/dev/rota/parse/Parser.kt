@@ -222,6 +222,7 @@ object RotaParser {
 
         fun parsePerson(head: Token, args: List<Token>): Person {
             val nameTok = args.firstOrNull() ?: throw LineError(head, "expected a name after 'person'")
+            if (nameTok.text.isBlank()) throw LineError(nameTok, "a person's name cannot be empty")
             if (people.any { it.first.name.equals(nameTok.text, ignoreCase = true) }) throw LineError(nameTok, "person '${nameTok.text}' is listed twice")
             var p = Person(nameTok.text)
             var i = 1
@@ -231,7 +232,7 @@ object RotaParser {
                 p = when (key.lower) {
                     "share" -> {
                         val s = value.text.toDoubleOrNull() ?: throw LineError(value, "share must be a number like 0.5")
-                        if (s < 0.1 || s > 10) throw LineError(value, "share must be between 0.1 and 10")
+                        if (s !in 0.1..10.0) throw LineError(value, "share must be between 0.1 and 10")
                         p.copy(share = s)
                     }
                     "skills", "skill", "can" -> p.copy(skills = list(value).map { it.lowercase() }.toSet())

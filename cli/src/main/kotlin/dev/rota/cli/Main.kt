@@ -1,6 +1,7 @@
 package dev.rota.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.main
@@ -13,6 +14,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.github.ajalt.clikt.parameters.types.restrictTo
 import dev.rota.Examples
 import dev.rota.RotaEngine
 import dev.rota.export.Csv
@@ -27,7 +29,6 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
-import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 class RotaCli : CliktCommand(name = "rota") {
@@ -36,9 +37,6 @@ class RotaCli : CliktCommand(name = "rota") {
 
     override fun run() = Unit
 }
-
-private fun readSource(file: String): String =
-    if (file == "-") System.`in`.readBytes().toString(Charsets.UTF_8) else Path.of(file).readText()
 
 class Solve : CliktCommand() {
     override fun help(context: Context) = "Solve a .rota file and print the plan. Exits with 2 when shifts stay unfilled."
@@ -56,6 +54,9 @@ class Solve : CliktCommand() {
         } catch (e: RotaParseException) {
             echo(Diagnostics.render(e, file, color = useColor()), err = true)
             throw ProgramResult(1)
+        } catch (e: IllegalArgumentException) {
+            // The solver refuses rotas that are too large to finish.
+            throw CliktError("$file: ${e.message}")
         }
         plan.warnings.forEach { echo("warning: $it", err = true) }
         when (format) {
@@ -65,7 +66,7 @@ class Solve : CliktCommand() {
             else -> echo(Terminal(useColor()).render(plan))
         }
         icsDir?.let { dir ->
-            dir.createDirectories()
+            orFail("$dir") { dir.createDirectories() }
             val stamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
             val taken = mutableSetOf<String>()
             for (p in plan.people.filter { it.assigned > 0 }) {
@@ -73,7 +74,7 @@ class Solve : CliktCommand() {
                 // "A B" and "A_B" are two people, and some file systems see "ANA" and "ana" as one name.
                 val file = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base-$it" }.first { taken.add(it.lowercase()) }
                 val out = dir.resolve("$file.ics")
-                out.writeText(Ics.render(plan, p.name, stamp))
+                orFail("$out") { out.writeText(Ics.render(plan, p.name, stamp)) }
                 echo("wrote $out", err = true)
             }
         }
@@ -112,7 +113,7 @@ class Init : CliktCommand() {
             echo("$output already exists (use --force to overwrite)", err = true)
             throw ProgramResult(1)
         }
-        output.writeText(Examples.all.first { it.id == example }.source + "\n")
+        orFail("$output") { output.writeText(Examples.all.first { it.id == example }.source + "\n") }
         echo("wrote $output — edit it, then run: rota solve $output")
     }
 }
@@ -120,9 +121,9 @@ class Init : CliktCommand() {
 class Bench : CliktCommand() {
     override fun help(context: Context) = "Solve a synthetic team rota and report timing."
 
-    private val people by option("--people", help = "team size").int().default(40)
-    private val weeks by option("--weeks", help = "rota length in weeks").int().default(13)
-    private val runs by option("--runs", help = "timed runs after warm-up").int().default(5)
+    private val people by option("--people", help = "team size").int().restrictTo(1..1000).default(40)
+    private val weeks by option("--weeks", help = "rota length in weeks").int().restrictTo(1..156).default(13)
+    private val runs by option("--runs", help = "timed runs after warm-up").int().restrictTo(min = 1).default(5)
 
     override fun run() {
         val source = Synthetic.rota(people, weeks)
