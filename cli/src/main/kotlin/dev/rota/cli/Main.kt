@@ -67,8 +67,12 @@ class Solve : CliktCommand() {
         icsDir?.let { dir ->
             dir.createDirectories()
             val stamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
+            val taken = mutableSetOf<String>()
             for (p in plan.people.filter { it.assigned > 0 }) {
-                val out = dir.resolve(p.name.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".ics")
+                val base = p.name.replace(Regex("[^\\p{L}\\p{M}\\p{N}._-]"), "_")
+                // "A B" and "A_B" are two people, and some file systems see "ANA" and "ana" as one name.
+                val file = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base-$it" }.first { taken.add(it.lowercase()) }
+                val out = dir.resolve("$file.ics")
                 out.writeText(Ics.render(plan, p.name, stamp))
                 echo("wrote $out", err = true)
             }

@@ -26,7 +26,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Tests (JVM + Kotlin/JS on Node + server)
         shell: bash
-        run: ./gradlew allTests :server:test :cli:test --console=plain
+        run: ./gradlew allTests :server:test :cli:test --continue --console=plain
       - name: CLI smoke test
         shell: bash
         run: |

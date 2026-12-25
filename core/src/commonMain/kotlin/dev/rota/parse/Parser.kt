@@ -64,11 +64,10 @@ object RotaParser {
         val shiftRefs = mutableListOf<Token>()
 
         fun run(): ParseResult {
-            source.lines().forEachIndexed { index, raw ->
-                val tokens = tokenize(raw, index + 1)
-                if (tokens.isEmpty()) return@forEachIndexed
+            source.removePrefix("\uFEFF").lines().forEachIndexed { index, raw ->
                 try {
-                    statement(tokens, index + 1, raw)
+                    val tokens = tokenize(raw, index + 1)
+                    if (tokens.isNotEmpty()) statement(tokens, index + 1, raw)
                 } catch (e: LineError) {
                     val t = e.token
                     if (t != null) error(t, e.message) else diagnostics += Diagnostic(Severity.ERROR, index + 1, 1, raw.length.coerceAtLeast(1), e.message)
@@ -138,7 +137,13 @@ object RotaParser {
                 }
                 "skip", "holiday", "holidays" -> {
                     if (args.isEmpty()) throw LineError(head, "expected dates to skip")
-                    args.forEach { a -> parseDateRanges(a).forEach { r -> var d = r.from; while (d <= r.to) { skip += d; d = d.plus(1, DateTimeUnit.DAY) } } }
+                    args.forEach { a ->
+                        parseDateRanges(a).forEach { r ->
+                            checkLength(a, r.from, r.to, "'$r'")
+                            var d = r.from
+                            while (d <= r.to) { skip += d; d = d.plus(1, DateTimeUnit.DAY) }
+                        }
+                    }
                 }
                 "shift" -> shifts += parseShift(head, args) to head
                 "person", "member" -> people += parsePerson(head, args) to head
@@ -150,7 +155,7 @@ object RotaParser {
                 }
                 "weight" -> {
                     if (args.size != 2) throw LineError(head, "expected 'weight <fairness|avoid|prefer|spread> <number>'")
-                    val v = nonNegativeInt(args[1]).toLong()
+                    val v = nonNegativeInt(args[1], MAX_WEIGHT).toLong()
                     weights = when (args[0].lower) {
                         "fairness" -> weights.copy(fairness = v)
                         "avoid" -> weights.copy(avoid = v)
@@ -172,9 +177,10 @@ object RotaParser {
             }
             Regex("^(\\S+)\\s+for\\s+(\\d+)\\s+(day|days|week|weeks)$", RegexOption.IGNORE_CASE).matchEntire(joined)?.let { m ->
                 val from = date(at, m.groupValues[1])
-                val n = m.groupValues[2].toInt()
+                val n = m.groupValues[2].toIntOrNull() ?: throw LineError(at, "'${m.groupValues[2]}' is not a whole number")
                 if (n < 1) throw LineError(args[1], "length must be at least 1")
-                val days = if (m.groupValues[3].startsWith("week", ignoreCase = true)) n * 7 else n
+                val days = if (m.groupValues[3].startsWith("week", ignoreCase = true)) n * 7L else n.toLong()
+                if (days > MAX_DAYS) throw LineError(at, "period is longer than three years")
                 return from to from.plus(days - 1, DateTimeUnit.DAY)
             }
             val compact = joined.replace(" ", "")
@@ -183,8 +189,12 @@ object RotaParser {
             val from = date(at, parts[0])
             val to = date(args.last(), parts[1])
             if (to < from) throw LineError(args.last(), "period ends before it starts")
-            if (from.plus(3, DateTimeUnit.YEAR) < to) throw LineError(args.last(), "period is longer than three years")
+            checkLength(args.last(), from, to, "period")
             return from to to
+        }
+
+        fun checkLength(t: Token, from: LocalDate, to: LocalDate, what: String) {
+            if (from.plus(3, DateTimeUnit.YEAR) < to) throw LineError(t, "$what is longer than three years")
         }
 
         fun parseShift(head: Token, args: List<Token>): ShiftDef {
@@ -228,7 +238,7 @@ object RotaParser {
                     "off", "away" -> p.copy(off = p.off + parseDateRanges(value))
                     "avoid", "avoids" -> p.copy(avoid = preference(value))
                     "prefer", "prefers", "likes" -> p.copy(prefer = preference(value))
-                    "history", "done" -> p.copy(history = nonNegativeInt(value))
+                    "history", "done" -> p.copy(history = nonNegativeInt(value, MAX_HISTORY))
                     "max" -> p.copy(max = nonNegativeInt(value))
                     else -> throw LineError(key, "unknown person option '${key.text}'" + suggest(key.lower, PERSON_OPTIONS))
                 }
@@ -284,7 +294,7 @@ object RotaParser {
         }
 
         fun date(t: Token, s: String): LocalDate =
-            runCatching { LocalDate.parse(s) }.getOrElse { throw LineError(t, "'$s' is not a date (YYYY-MM-DD)") }
+            runCatching { require(DATE.matches(s)); LocalDate.parse(s) }.getOrElse { throw LineError(t, "'$s' is not a date (YYYY-MM-DD)") }
 
         fun positiveInt(t: Token): Int {
             val n = t.text.toIntOrNull() ?: throw LineError(t, "'${t.text}' is not a whole number")
@@ -292,9 +302,10 @@ object RotaParser {
             return n
         }
 
-        fun nonNegativeInt(t: Token): Int {
+        fun nonNegativeInt(t: Token, max: Int = Int.MAX_VALUE): Int {
             val n = t.text.toIntOrNull() ?: throw LineError(t, "'${t.text}' is not a whole number")
             if (n < 0) throw LineError(t, "must not be negative")
+            if (n > max) throw LineError(t, "must be at most $max")
             return n
         }
 
@@ -313,8 +324,10 @@ object RotaParser {
             if (people.isEmpty() && clean) error(anchor, "no people listed (e.g. 'person Ana')")
 
             val shiftNames = shifts.map { it.first.name }.toSet()
+            val canonical = shiftNames.associateBy { it.lowercase() }
+            fun resolve(p: Preference) = p.copy(shifts = p.shifts.map { canonical[it.lowercase()] ?: it }.toSet())
             for (ref in shiftRefs) {
-                if (ref.text !in shiftNames) error(ref, "'${ref.text}' is neither a weekday nor a shift" + suggest(ref.text, shiftNames.toList() + DAY_NAMES.keys))
+                if (ref.lower !in canonical) error(ref, "'${ref.text}' is neither a weekday nor a shift" + suggest(ref.text, shiftNames.toList() + DAY_NAMES.keys))
             }
             for ((s, tok) in shifts) {
                 for (skill in s.requires) {
@@ -336,7 +349,7 @@ object RotaParser {
                 end = p.second,
                 timezone = timezone,
                 shifts = shifts.map { it.first },
-                people = people.map { it.first },
+                people = people.map { (p, _) -> p.copy(avoid = resolve(p.avoid), prefer = resolve(p.prefer)) },
                 skip = skip,
                 rules = Rules(maxPerDay = maxPerDay, maxPerWeek = maxPerWeek, minRestHours = minRest, weights = weights),
             )
@@ -349,6 +362,12 @@ object RotaParser {
         "thu" to DayOfWeek.THURSDAY, "fri" to DayOfWeek.FRIDAY, "sat" to DayOfWeek.SATURDAY, "sun" to DayOfWeek.SUNDAY,
     )
 
+    private val DATE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+    private const val MAX_DAYS = 3 * 366L
+
+    // Larger values would let fairness outweigh leaving a shift empty, see Solver.UNCOVERED.
+    private const val MAX_WEIGHT = 1_000_000
+    private const val MAX_HISTORY = 100_000
     private val IDENT = Regex("^[A-Za-z][A-Za-z0-9_-]*$")
     private val STATEMENTS = listOf("rota", "period", "timezone", "skip", "shift", "person", "max-per-day", "max-per-week", "min-rest", "weight")
     private val PERSON_OPTIONS = listOf("share", "skills", "off", "avoid", "prefer", "history", "max")

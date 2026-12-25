@@ -27,6 +27,9 @@ data class SlotInstance(val index: Int, val date: LocalDate, val shift: ShiftDef
 object Solver {
     const val UNCOVERED = 10_000_000_000_000L
     const val DEFAULT_MAX_UNITS = 25_000
+
+    /** People × shifts, which decides the size of the network and so the memory. */
+    const val MAX_PAIRS = 1_000_000L
     var PROFILE = false
 
     fun slots(rota: Rota): List<SlotInstance> {
@@ -46,8 +49,11 @@ object Solver {
     fun solve(rota: Rota, certify: Boolean = false, maxUnits: Int = DEFAULT_MAX_UNITS): Plan {
         val clock = TimeSource.Monotonic.markNow()
         val slots = slots(rota)
-        val units = slots.sumOf { it.shift.needs }
-        require(units <= maxUnits) { "rota has $units shift-person units; the limit is $maxUnits" }
+        val wanted = slots.sumOf { it.shift.needs.toLong() }
+        require(wanted <= maxUnits) { "rota has $wanted shift-person units; the limit is $maxUnits" }
+        val units = wanted.toInt()
+        val pairs = slots.size.toLong() * rota.people.size
+        require(pairs <= MAX_PAIRS) { "${rota.people.size} people times ${slots.size} shifts is $pairs; the limit is $MAX_PAIRS" }
         val w = rota.rules.weights
         val people = rota.people
 
@@ -81,7 +87,7 @@ object Solver {
                 assignArc += Triple(g.addArc(node, pd, 1, assignCost(rota, p, slot)), slot.index, pi)
             }
         }
-        val dayCap = rota.rules.maxPerDay
+        val dayCap = minOf(rota.rules.maxPerDay, rota.shifts.size)
         val weekOfDate = slots.associate { it.date to it.week }
         val weekOf = HashMap<Int, Int>()
         for ((key, pd) in dayNode) {
